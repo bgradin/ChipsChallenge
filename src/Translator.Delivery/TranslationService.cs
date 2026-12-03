@@ -1,12 +1,20 @@
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Translator.ChipsChallenge;
 using Translator.Linker;
 using Win16_Runtime;
 
 namespace Translator.Delivery;
 
-public sealed record TranslationRequest(string Input, string? Output = null);
+public enum TranslationTarget
+{
+    WindowsAmd64,
+    MacOsCurrentArchitecture
+}
+
+public sealed record TranslationRequest(string Input, string? Output = null, TranslationTarget Target = TranslationTarget.WindowsAmd64);
 public sealed record TranslationProgress(string Stage, string Message);
 public sealed record TranslationResult(string Output, string Sha256, IReadOnlyList<string> CopiedAssets);
 /// <summary>Shared user-facing workflow. No file is replaced, and no game state is supplied.</summary>
@@ -23,6 +31,11 @@ public sealed class TranslationService
         {
             progress?.Report(new(stage, message));
             token.ThrowIfCancellationRequested();
+        }
+
+        if (request.Target == TranslationTarget.MacOsCurrentArchitecture)
+        {
+            return TranslateMacOs(request, Report, token);
         }
 
         Report("Validating", "Checking the original executable and required companion files…");
@@ -188,6 +201,177 @@ public sealed class TranslationService
                     File.Delete(item.Temporary);
                 }
             }
+        }
+    }
+
+    private static TranslationResult TranslateMacOs(TranslationRequest request, Action<string, string> report, CancellationToken token)
+    {
+        if (!OperatingSystem.IsMacOS() || RuntimeInformation.ProcessArchitecture is not (Architecture.Arm64 or Architecture.X64))
+        {
+            throw new PlatformNotSupportedException("The macOS target requires an arm64 or x64 macOS translator.");
+        }
+
+        report("Validating", "Checking the original executable, companion files, and native macOS host…");
+        string input = Path.GetFullPath(request.Input);
+        string sourceDirectory = Path.GetDirectoryName(input)!;
+        string output = Path.GetFullPath(request.Output ?? Path.Combine(sourceDirectory, "CHIPS.app"));
+        string outputDirectory = Path.GetDirectoryName(output)!;
+        if (!output.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Choose an output application name ending in .app.");
+        }
+
+        if (File.Exists(output) || Directory.Exists(output))
+        {
+            throw new IOException($"Output already exists: {output}. Choose another name or move it before retrying. Nothing was replaced.");
+        }
+
+        if (!Directory.Exists(outputDirectory))
+        {
+            throw new DirectoryNotFoundException($"Output folder does not exist: {outputDirectory}.");
+        }
+
+        byte[] original = ReadRequired(input);
+        SupportedChipsSource.Validate(original);
+        byte[] utility = ReadRequired(Path.Combine(sourceDirectory, "WEP4UTIL.DLL"));
+        Win16ExportContracts.VerifyWepImage(utility);
+        var assets = RequiredAssets.Select(name => (Name: name, Bytes: ReadRequired(Path.Combine(sourceDirectory, name)))).ToArray();
+        if (assets.Any(a => a.Bytes.Length == 0))
+        {
+            throw new InvalidDataException("A required game asset is empty. Restore the original companion files and retry.");
+        }
+
+        string host = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the running macOS translator executable.");
+        ValidateMacOsExecutable(File.ReadAllBytes(host), RuntimeInformation.ProcessArchitecture);
+        // A development apphost needs its adjacent managed DLLs. Delivery translators are
+        // single-file, allowing the generated application to remain a single executable too.
+        if (File.Exists(Path.ChangeExtension(host, ".dll")))
+        {
+            throw new InvalidOperationException("macOS applications must be created by the published single-file translator (run build-macos.sh first).");
+        }
+
+        string stage = Path.Combine(outputDirectory, ".chipshift64-" + Guid.NewGuid().ToString("N") + ".app");
+        try
+        {
+            report("Translating", $"Building a native {RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()} macOS application…");
+            string contents = Path.Combine(stage, "Contents");
+            string macos = Path.Combine(contents, "MacOS");
+            string resources = Path.Combine(contents, "Resources");
+            string game = Path.Combine(resources, "Game");
+            Directory.CreateDirectory(macos);
+            Directory.CreateDirectory(game);
+
+            string bundledHost = Path.Combine(macos, "ChipShift64");
+            File.Copy(host, bundledHost, overwrite: false);
+            File.SetUnixFileMode(bundledHost, File.GetUnixFileMode(host) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+            File.WriteAllBytes(Path.Combine(game, "CHIPS.EXE"), original);
+            File.WriteAllBytes(Path.Combine(game, "WEP4UTIL.bin"), utility);
+            foreach (var asset in assets)
+            {
+                token.ThrowIfCancellationRequested();
+                File.WriteAllBytes(Path.Combine(game, asset.Name), asset.Bytes);
+            }
+
+            var help = HelpFileConversion.Plan(original, utility, input, Path.Combine(game, "CHIPS64.EXE"));
+            foreach (var asset in help)
+            {
+                string destination = Path.Combine(game, asset.RelativePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.WriteAllBytes(destination, asset.Bytes);
+                if (Path.GetExtension(asset.RelativePath).Equals(".HLP", StringComparison.OrdinalIgnoreCase))
+                {
+                    // macOS has no HTML Help viewer: the same conversion is published as a static site.
+                    string site = Path.ChangeExtension(destination, ".help");
+                    foreach (var (name, bytes) in SupportedChipsHelp.ConvertToSite(asset.Bytes))
+                    {
+                        string page = Path.Combine(site, name.Replace('/', Path.DirectorySeparatorChar));
+                        Directory.CreateDirectory(Path.GetDirectoryName(page)!);
+                        File.WriteAllBytes(page, bytes);
+                    }
+                }
+            }
+
+            // Static translation: original code becomes IL that the player's .NET runtime compiles
+            // to native arm64 or x64 code. The manifest binds it to this exact executable.
+            token.ThrowIfCancellationRequested();
+            var program = NeManagedProgramPackage.Build(original);
+            File.WriteAllBytes(Path.Combine(game, "CHIPS.program"), program.Assembly);
+            File.WriteAllBytes(Path.Combine(game, "CHIPS.program.json"), program.Manifest);
+            program.Load(original);
+
+            MacOsEmbeddedResources.Write(resources, original, utility, token);
+
+            File.WriteAllText(Path.Combine(resources, "ChipShift64.player.json"), JsonSerializer.Serialize(new
+            {
+                Format = "ChipShift64.MacPlayer/1",
+                Architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+                GameDirectory = "Game",
+                UtilityResource = "WEP4UTIL.bin"
+            }));
+            File.WriteAllText(Path.Combine(contents, "Info.plist"), MacOsInfoPlist());
+            token.ThrowIfCancellationRequested();
+            report("ValidatingOutput", "Checking the native macOS application before publishing…");
+            byte[] executable = File.ReadAllBytes(bundledHost);
+            ValidateMacOsExecutable(executable, RuntimeInformation.ProcessArchitecture);
+            if (Directory.EnumerateFiles(stage, "*.dll", SearchOption.AllDirectories).Any())
+            {
+                throw new InvalidDataException("Generated macOS application contains loose managed libraries.");
+            }
+
+            string hash = Convert.ToHexString(SHA256.HashData(executable)).ToLowerInvariant();
+            report("Publishing", "Publishing the validated macOS application…");
+            Directory.Move(stage, output);
+            return new(output, hash, assets.Select(a => Path.Combine(output, "Contents", "Resources", "Game", a.Name)).ToArray());
+        }
+        catch
+        {
+            if (Directory.Exists(stage))
+            {
+                Directory.Delete(stage, recursive: true);
+            }
+
+            throw;
+        }
+    }
+
+    private static string MacOsInfoPlist() => """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>ChipShift64</string>
+          <key>CFBundleIdentifier</key><string>com.chipshift64.player</string>
+          <key>CFBundleName</key><string>ChipShift64</string>
+          <key>CFBundleDisplayName</key><string>Chip's Challenge</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleIconFile</key><string>CHIPS.icns</string>
+          <key>NSHighResolutionCapable</key><true/>
+        </dict></plist>
+        """;
+
+    public static void ValidateMacOsExecutable(byte[] executable, Architecture expectedArchitecture)
+    {
+        if (executable.Length < 8)
+        {
+            throw new InvalidDataException("Output has no Mach-O header.");
+        }
+
+        uint magic = BitConverter.ToUInt32(executable, 0);
+        bool littleEndian = magic is 0xfeedfacf or 0xfeedface;
+        if (!littleEndian)
+        {
+            throw new InvalidDataException("Output is not a thin native Mach-O executable.");
+        }
+
+        uint cpu = BitConverter.ToUInt32(executable, 4);
+        uint expected = expectedArchitecture switch
+        {
+            Architecture.Arm64 => 0x0100000c,
+            Architecture.X64 => 0x01000007,
+            _ => throw new PlatformNotSupportedException("Only arm64 and x64 macOS applications are supported.")
+        };
+        if (cpu != expected)
+        {
+            throw new InvalidDataException($"Mach-O architecture 0x{cpu:x8} does not match translator architecture {expectedArchitecture}.");
         }
     }
 

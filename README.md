@@ -4,7 +4,7 @@
 [![Coverage](https://codecov.io/gh/bgradin/ChipsChallenge/branch/master/graph/badge.svg)](https://codecov.io/gh/bgradin/ChipsChallenge)
 
 ChipShift64 translates the original Windows 16-bit Chip’s Challenge into a native
-64-bit Windows executable.
+64-bit Windows executable or a host-architecture macOS application bundle.
 
 It reads the original NE executable, discovers code
 from entry points, relocations and control flow, lowers instructions through an
@@ -29,10 +29,14 @@ You must supply your own lawfully obtained game files.
 
 ## Requirements
 
-- **To translate:** x64 Windows and the **.NET 10 Runtime**, plus the
-  published `ChipShift64.exe`.
-- **To play:** x64 Windows and the generated executable with its companion game
-  assets and help files. The translator and .NET are not needed to play.
+- **To translate on Windows:** x64 Windows and the **.NET 10 Desktop Runtime**,
+  plus the published `ChipShift64.exe`.
+- **To translate on macOS:** Intel or Apple silicon macOS and the **.NET 10
+  Runtime**, plus the matching published `ChipShift64` command-line app.
+- **To play on Windows:** x64 Windows and the generated executable with its
+  companion game assets and help files.
+- **To launch the macOS application:** the matching .NET 10 Runtime. The player
+  and original game resources are contained in the generated `.app` bundle.
 - **Original files:** your own copy of the supported game and its companion files,
   listed below. ChipShift64 does not supply the original game assets.
 
@@ -55,11 +59,43 @@ TELEPORT.WAV    WATER2.WAV
 
 ## Translate and play
 
+On Windows:
+
 1. Launch `ChipShift64.exe` and select your original `CHIPS.EXE`.
 2. Review the output location. It defaults to `CHIPS64.EXE` beside the original;
    use **Change output** to choose another name or an existing writable folder.
 3. Click **Translate** and wait for completion.
 4. Launch `CHIPS64.EXE` directly.
+
+On macOS, launch `ChipShift64.app` to use the graphical translator,
+which provides the same source and destination fields, translation controls,
+progress, cancellation and status information as the Windows interface. It
+creates a native `CHIPS.app`: Apple silicon translators produce arm64
+applications and Intel translators produce x86_64 applications. The generated
+bundle includes a hashed catalog of the original executable and utility binary
+resources, and uses the original embedded Chip's Challenge icon as its macOS
+application icon.
+
+On macOS the original program is statically translated to a .NET IL assembly
+(`Contents/Resources/Game/CHIPS.program`, with its `CHIPS.program.json` link
+manifest), which the .NET JIT compiles to arm64 or x86_64 code. No x86 code is
+emulated or interpreted. The player runs that code against a portable Win32
+desktop (`Win16.Desktop`): windows, GDI drawing, dialogs and controls, menus shown
+in the macOS menu bar, the keyboard and mouse, timers, text through Core Text, and
+WAV and MIDI audio through AVFoundation and AudioToolbox. The game is shown at its
+original size: one game pixel per screen point, as on a standard-resolution display,
+drawn without smoothing on Retina screens. Help opens as an HTML
+site converted from `CHIPS.HLP`. Profiles, saves and best times are stored in
+`~/Library/Application Support/ChipShift64/Chips`. As in the original, music and
+sound effects start disabled on a new profile; enable them from the **Options**
+menu.
+
+For scripting, run the translator from Terminal:
+
+```sh
+./ChipShift64.app/Contents/MacOS/ChipShift64 translate --input "/path/to/CHIPS.EXE"
+# Optional: --output "/another/existing/folder/CHIPS.app"
+```
 
 Existing output files are never overwritten. Choose a new output name or move an
 existing output before translating again. Original files and saves are preserved.
@@ -89,14 +125,35 @@ removes incomplete output.
 ## Build from source
 
 The `Translator.*` projects implement the compiler, packaging and developer tools;
-`Win16.Runtime` supplies compatibility support, and `ChipShift64` provides the
-Windows interface. No original game is needed to build the translator.
+`Win16.Runtime` supplies compatibility support, and `Win16.Desktop` is the portable
+Win32 desktop that runs translated code on non-Windows hosts. The translator
+applications are split by platform:
 
-Install the **.NET 10 SDK** on Windows. From the repository root:
+| Project | Contents |
+| --- | --- |
+| `ChipShift64.Common` | Platform-neutral host library: the `ITranslatorHost` contract, the shared command line, and `ChipShift64.Platform.props` (single-file publishing settings every platform application imports). |
+| `ChipShift64.Windows` | Windows translator: Windows Forms UI and console attachment. |
+| `ChipShift64.Mac` | macOS translator and the player inside generated `CHIPS.app` bundles: AppKit windows and menus, Core Text fonts, AVFoundation/AudioToolbox audio, all called directly through the Objective-C runtime and C APIs. |
+
+Platform APIs belong only in a `ChipShift64.<Platform>` project. To add a platform,
+create `src/ChipShift64.<Platform>`, import `../ChipShift64.Common/ChipShift64.Platform.props`,
+and implement `ITranslatorHost` with its own `Program.Main`. To run translated games
+there, also implement `Win16.Desktop`'s `IDesktopPresenter` (windows and input),
+`IFontRasterizer` (text) and `IDesktopAudio` (sound). Every project builds on
+any OS, so one `dotnet build` checks all platforms. No original game is needed to
+build the translator.
+
+Install the **.NET 10 SDK**. From the repository root, build on either Windows or
+macOS with:
+
+```sh
+dotnet build ChipShift64.sln
+```
+
+Publish the Windows GUI on Windows:
 
 ```powershell
-dotnet build .\ChipShift64.sln
-dotnet publish .\src\ChipShift64\ChipShift64.csproj -c Release -r win-x64 --self-contained false -o .\bin\delivery\ChipShift64
+dotnet publish .\src\ChipShift64.Windows\ChipShift64.Windows.csproj -c Release -r win-x64 --self-contained false -o .\bin\delivery\ChipShift64
 ```
 
 Launch and distribute `bin\delivery\ChipShift64\ChipShift64.exe`. Publishing bundles
@@ -105,8 +162,22 @@ symbols in the assemblies, so no separate `.pdb` files are needed. This
 framework-dependent executable requires the .NET 10 Desktop Runtime.
 Ordinary `dotnet build` output retains separate DLLs for development and tests.
 
-NuGet dependencies are restored automatically. The test projects use xUnit and
-Microsoft.NET.Test.Sdk. Normal builds use checked-in native compatibility
+Publish framework-dependent macOS application bundles for Apple silicon and
+Intel Macs:
+
+```sh
+./build-macos.sh
+# Or build only one architecture: ./build-macos.sh arm64
+```
+
+The macOS app and Windows GUI share the same delivery service. Each
+published translator is a single executable with its project assemblies and
+native project libraries bundled inside; the matching .NET runtime is still
+required.
+
+The applications use no third-party UI or graphics packages; the only NuGet
+dependency outside the tests is Iced, the x86 decoder used by the translator. The
+test projects use xUnit and Microsoft.NET.Test.Sdk. Normal builds use checked-in native compatibility
 payloads; they do not require a C compiler, Python or the original game.
 
 ## Test

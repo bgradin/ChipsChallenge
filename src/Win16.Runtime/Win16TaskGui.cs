@@ -19,6 +19,8 @@ public sealed record Win16GuiHandle(ushort Id, nint Native, Win16GuiHandleKind K
 public sealed class Win16GuiHandles
 {
     private readonly Dictionary<ushort, Win16GuiHandle> _entries = new();
+    private readonly Dictionary<(nint Native, Win16GuiHandleKind Kind), ushort> _byNative = new();
+    private readonly Queue<ushort> _free = new();
     private int _next = 1;
     public IReadOnlyCollection<Win16GuiHandle> Entries => _entries.Values;
 
@@ -29,8 +31,7 @@ public sealed class Win16GuiHandles
             return 0;
         }
 
-        var existing = _entries.Values.FirstOrDefault(e => e.Native == native && e.Kind == kind);
-        if (existing is not null)
+        if (_byNative.TryGetValue((native, kind), out ushort known) && _entries.TryGetValue(known, out var existing))
         {
             if (owned && !existing.Owned)
             {
@@ -40,13 +41,24 @@ public sealed class Win16GuiHandles
             return existing.Id;
         }
 
-        if (_next >= 65535)
+        ushort id;
+        if (_next < 65535)
+        {
+            id = (ushort)_next++;
+        }
+        else if (_free.Count != 0)
+        {
+            // Identifiers of forgotten objects are recycled only after the fresh range is used,
+            // so a stale guest handle is unlikely to alias a new object.
+            id = _free.Dequeue();
+        }
+        else
         {
             return 0;
         }
 
-        ushort id = (ushort)_next++;
         _entries.Add(id, new(id, native, kind, owned, parent));
+        _byNative[(native, kind)] = id;
         return id;
     }
 
@@ -94,7 +106,15 @@ public sealed class Win16GuiHandles
             Forget(child);
         }
 
-        _entries.Remove(id);
+        if (_entries.Remove(id, out var removed))
+        {
+            if (_byNative.TryGetValue((removed.Native, removed.Kind), out ushort mapped) && mapped == id)
+            {
+                _byNative.Remove((removed.Native, removed.Kind));
+            }
+
+            _free.Enqueue(id);
+        }
     }
 }
 

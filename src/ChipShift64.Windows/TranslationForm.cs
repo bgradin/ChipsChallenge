@@ -1,6 +1,6 @@
 using Translator.Delivery;
 
-namespace ChipShift64;
+namespace ChipShift64.Windows;
 
 internal sealed class TranslationForm : Form
 {
@@ -64,6 +64,7 @@ internal sealed class TranslationForm : Form
     public TranslationForm()
     {
         Text = "ChipShift64";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Name = "TranslationForm";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;

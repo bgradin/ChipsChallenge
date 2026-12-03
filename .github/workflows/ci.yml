@@ -42,7 +42,7 @@ jobs:
           directory: bin/test-results
           fail_ci_if_error: false
       - name: Publish translator
-        run: dotnet publish src/ChipShift64/ChipShift64.csproj -c Release -r win-x64 --self-contained false -o bin/delivery/ChipShift64
+        run: dotnet publish src/ChipShift64.Windows/ChipShift64.Windows.csproj -c Release -r win-x64 --self-contained false -o bin/delivery/ChipShift64
       - name: Package translator
         run: |
           Copy-Item README.md, LICENSE bin/delivery/ChipShift64/
@@ -58,9 +58,50 @@ jobs:
             bin/delivery/SHA256SUMS
           if-no-files-found: error
 
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build ChipShift64.sln -c Release
+      - name: Publish macOS translators
+        run: ./build-macos.sh
+      - name: Test macOS translator and generated application
+        run: dotnet test tests/Translator.Integration.Tests/Translator.Integration.Tests.csproj -c Release --no-build --filter FullyQualifiedName~MacOsTranslatorTests
+      - name: Package macOS translators
+        run: |
+          cp README.md LICENSE bin/delivery/ChipShift64-osx-arm64/
+          cp README.md LICENSE bin/delivery/ChipShift64-osx-x64/
+          tar -C bin/delivery/ChipShift64-osx-arm64 -czf bin/delivery/ChipShift64-osx-arm64.tar.gz .
+          tar -C bin/delivery/ChipShift64-osx-x64 -czf bin/delivery/ChipShift64-osx-x64.tar.gz .
+          shasum -a 256 bin/delivery/ChipShift64-osx-arm64.tar.gz bin/delivery/ChipShift64-osx-x64.tar.gz | sed 's#bin/delivery/##' > bin/delivery/SHA256SUMS-macos
+      - name: Smoke-test published macOS translator
+        run: |
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            translator=bin/delivery/ChipShift64-osx-arm64/ChipShift64.app/Contents/MacOS/ChipShift64
+          else
+            translator=bin/delivery/ChipShift64-osx-x64/ChipShift64.app/Contents/MacOS/ChipShift64
+          fi
+          "$translator" --help | grep -F "ChipShift64 translate --input"
+      - name: Save macOS release packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-release-package
+          path: |
+            bin/delivery/ChipShift64-osx-arm64.tar.gz
+            bin/delivery/ChipShift64-osx-x64.tar.gz
+            bin/delivery/SHA256SUMS-macos
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,6 +109,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release-package
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-release-package
           path: release
       - name: Publish GitHub release
         env:

@@ -9,12 +9,16 @@ namespace Translator.ChipsChallenge;
 /// The directory uses linked PMGL pages, with no index page (root = -1).</summary>
 internal static class HtmlHelpWriter
 {
-    public static byte[] Build(HelpDocument document)
-    {
-        string title = document.Topics.Single(t => t.Number == document.Contents).Title;
-        string defaultFile = "html/" + WinHelpReader.TopicFile(document.Contents);
+    public static byte[] Build(HelpDocument document) => Package(Files(document, out string title, out string defaultFile), title, defaultFile);
 
-        byte[] Html(string body, string? pageTitle = null, string head = "") => Encoding.UTF8.GetBytes("<!DOCTYPE HTML><HTML><HEAD><META http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"><TITLE>" + WebUtility.HtmlEncode(pageTitle ?? title) + "</TITLE>" + head + "</HEAD><BODY>\n" + body + "</BODY></HTML>");
+    /// <summary>The HTML help file set (topics, images, keyword redirects, contents and index), keyed by CHM path.</summary>
+    public static Dictionary<string, byte[]> Files(HelpDocument document, out string title, out string defaultFile)
+    {
+        title = document.Topics.Single(t => t.Number == document.Contents).Title;
+        defaultFile = "html/" + WinHelpReader.TopicFile(document.Contents);
+        string pageTitleDefault = title;
+
+        byte[] Html(string body, string? pageTitle = null, string head = "") => Encoding.UTF8.GetBytes("<!DOCTYPE HTML><HTML><HEAD><META http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"><TITLE>" + WebUtility.HtmlEncode(pageTitle ?? pageTitleDefault) + "</TITLE>" + head + "</HEAD><BODY>\n" + body + "</BODY></HTML>");
 
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         {
@@ -87,6 +91,11 @@ internal static class HtmlHelpWriter
         }
 
         files.Add("/index.hhk", Html("<UL>\n" + string.Concat(keywords.Select(k => Site(k.Text, k.Topics.Distinct().Select(n => (titles[n], "html/" + WinHelpReader.TopicFile(n)))))) + "</UL>"));
+        return files;
+    }
+
+    private static byte[] Package(Dictionary<string, byte[]> files, string title, string defaultFile)
+    {
         using (var system = new MemoryStream())
         {
             using var w = new BinaryWriter(system, Encoding.UTF8, leaveOpen: true);

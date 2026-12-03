@@ -1,0 +1,19 @@
+<Project>
+  <!-- Imported by every platform application project (ChipShift64.<Platform>). Each one publishes
+       a single executable named ChipShift64 that references the shared host library. -->
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <AssemblyName>ChipShift64</AssemblyName>
+    <PackageId>$(MSBuildProjectName)</PackageId>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="$(MSBuildThisFileDirectory)ChipShift64.Common.csproj" /></ItemGroup>
+  <Target Name="RejectLoosePublishedLibraries" AfterTargets="Publish" Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <LoosePublishedLibrary Include="$(PublishDir)**/*.dll" />
+    </ItemGroup>
+    <Error Condition="'@(LoosePublishedLibrary)' != ''" Text="Single-file publishing left unpackaged libraries: @(LoosePublishedLibrary, ', ')" />
+  </Target>
+</Project>

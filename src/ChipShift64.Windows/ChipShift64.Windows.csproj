@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Windows translator: Windows Forms UI. Builds on any OS; runs on Windows. -->
+  <Import Project="../ChipShift64.Common/ChipShift64.Platform.props" />
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationIcon>Assets/ChipShift64.ico</ApplicationIcon>
+    <RootNamespace>ChipShift64.Windows</RootNamespace>
+  </PropertyGroup>
+</Project>

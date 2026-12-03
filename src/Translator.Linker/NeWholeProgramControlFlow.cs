@@ -24,7 +24,25 @@ public sealed record NeNativeDispatchSlot(int Index, NeBinaryAddress Slot, NeBin
 public sealed record NeNativeDispatchTable(NeBinaryAddress Site, NeBinaryAddress TableBase, IReadOnlyList<NeNativeDispatchSlot> Slots);
 public sealed record NeControlFlowSummary(int DirectTransferSites, int IndirectTransferSites, int ReturnSites, int ResolvedTargets, int VerifiedTargetSets, int UnresolvedTargetSets, int DynamicAddressResolutionSites, int UnsupportedTransfers, int InterruptServiceSites, int NativeEntries, int NativeBlocks, int NativeCodeBytes, bool AllStaticTargetsResolved, bool WholeProgramExecutionSupported);
 public sealed record NeControlFlowReport(string Format, string ExecutableSha256, string NativeCodeSha256, string? SymbolVerification, string Policy, NeControlFlowSummary Summary, IReadOnlyList<NeControlEntry> Entries, IReadOnlyList<NeControlImport> Imports, IReadOnlyList<NeControlSite> Sites, IReadOnlyList<MachineCodeRelocation> NativeHelperFixups, IReadOnlyList<NeNativeDispatchTable> NativeDispatchTables, IReadOnlyList<NeControlRejection> RejectedContinuations);
-public sealed record NeWholeProgramControlArtifact(NeControlFlowReport Report, MachineCodeArtifact Code, IReadOnlyDictionary<string, int> NativeEntries, IReadOnlyDictionary<int, ushort> Selectors);
+public sealed record NeWholeProgramControlArtifact(NeControlFlowReport Report, MachineCodeArtifact Code, IReadOnlyDictionary<string, int> NativeEntries, IReadOnlyDictionary<int, ushort> Selectors)
+{
+    /// <summary>Normalized IR per original basic block, in emission order, for host-independent backends.</summary>
+    public IReadOnlyList<Win16IlBlock> Blocks { get; init; } = [];
+    /// <summary>Original entry symbol to (block index, entry index within the block).</summary>
+    public IReadOnlyDictionary<string, (int Block, int Entry)> BlockEntries { get; init; } = new Dictionary<string, (int, int)>();
+    /// <summary>Selector and original-address bindings the block IR was lowered against.</summary>
+    public IReadOnlyDictionary<string, int> SelectorBindings { get; init; } = new Dictionary<string, int>();
+    public IReadOnlyDictionary<string, Win16CodeAddress> AddressBindings { get; init; } = new Dictionary<string, Win16CodeAddress>();
+}
+
+/// <summary>Backends emitted by whole-program compilation.</summary>
+public enum NeCodeBackend
+{
+    /// <summary>AMD64 machine code (Windows PE payload and in-process x64 verification).</summary>
+    Amd64,
+    /// <summary>Normalized block IR only, for the IL backend that the host JIT compiles to arm64 or x64.</summary>
+    Ir
+}
 /// <summary>Links original control flow to statically compiled native basic blocks and interior-entry thunks.
 /// Native runtime dispatch never reads or decodes original instruction streams.</summary>
 public static class NeWholeProgramControlCompiler
@@ -35,7 +53,7 @@ public static class NeWholeProgramControlCompiler
 
     private static uint Pack(Win16CodeAddress a) => (uint)a.Segment << 16 | a.Offset;
     private static readonly SourceLocation _synthetic = new("NE:control-link", 0);
-    public static NeWholeProgramControlArtifact Compile(byte[] image, NeVerifiedSymbols? symbols = null)
+    public static NeWholeProgramControlArtifact Compile(byte[] image, NeVerifiedSymbols? symbols = null, NeCodeBackend backend = NeCodeBackend.Amd64)
     {
         var executable = new NeExecutableReader().Read(image);
         var discovery = NeWholeProgramDiscoveryBuilder.Build(image, symbols);
@@ -131,6 +149,8 @@ public static class NeWholeProgramControlCompiler
         var nativeEntries = new Dictionary<string, int>(StringComparer.Ordinal);
         var entries = new List<NeControlEntry>();
         var sites = new List<NeControlSite>();
+        var irBlocks = new List<Win16IlBlock>();
+        var blockEntries = new Dictionary<string, (int Block, int Entry)>(StringComparer.Ordinal);
         int blockCount = 0;
 
         IrOperand Constant(uint value) => new("Immediate", value.ToString(System.Globalization.CultureInfo.InvariantCulture), RegisterWidth.Dword, ImmediateValue: value);
@@ -370,6 +390,23 @@ public static class NeWholeProgramControlCompiler
                 CaptureNativeLabels = true
             };
             function = NeNativeTranslation.Normalize(new("NE:whole-program-control", [function])).Functions.Single();
+            for (int n = 0; n < addresses.Length; n++)
+            {
+                blockEntries.Add(Symbol(addresses[n]), (irBlocks.Count, n));
+            }
+
+            irBlocks.Add(new(function, addresses.Select(Label).ToArray()));
+            if (backend == NeCodeBackend.Ir)
+            {
+                blockCount++;
+                foreach (var address in addresses)
+                {
+                    entries.Add(new(address, Runtime(address), Symbol(address), -1, evidence[address]));
+                }
+
+                continue;
+            }
+
             var native = new Win16BodyCodeGenerator().Generate(function, symbols: selectorBindings, targets: addressBindings);
             while (bodyCode.Count % 16 != 0)
             {
@@ -404,8 +441,16 @@ public static class NeWholeProgramControlCompiler
         var linked = new MachineCodeArtifact(bodyCode.ToArray(), "AMD64", X64Abi.Windows, "Statically compiled original basic blocks and original-address entry thunks; no guest instruction decoder", fixups);
         int directSites = sites.Count(s => s.Kind == "Direct"), indirectSites = sites.Count(s => s.Kind == "Indirect"), returnSites = sites.Count(s => s.Kind == "Return");
         int unsupported = sites.Count(s => !s.Resolved);
-        var report = new NeControlFlowReport("NeControlFlowResolution.v1", executable.Sha256, Convert.ToHexString(SHA256.HashData(linked.Bytes)).ToLowerInvariant(), graph.SymbolVerification, "Whole-program static native block linking. Every admitted original instruction boundary has an actual emitted AMD64 entry (interior entries have prologue thunks). Static transfers use original selectors/offsets; imports have distinct identity-only slots, not invented contracts. Bounded tables retain exact target sets. Dynamic calls/jumps/returns select only registered compiled entries. Basic-block dispatch reads no original opcode stream, performs no JIT and never interprets guest instructions. Competing fallthrough interpretations remain rejected; no FatalExit non-return contract is assumed. Runtime compatibility, complete memory/lifecycle and PE packaging remain later milestones.", new(directSites, indirectSites, returnSites, sites.SelectMany(s => s.OriginalTargets.Select(a => a.Identity).Concat(s.ImportTargets)).Distinct().Count(), sites.Count(s => s.VerifiedTargetSet), sites.Count(s => s.Kind == "Indirect" && !s.VerifiedTargetSet), sites.Count(s => s.DynamicResolver), unsupported, sites.Count(s => s.Kind == "InterruptService"), entries.Count, blockCount, linked.Bytes.Length, unsupported == 0, false), entries.OrderBy(e => e.Original).ToArray(), imports, sites.OrderBy(s => s.Site).ToArray(), fixups.AsReadOnly(), tables.Values.Where(t => t.Resolved).OrderBy(t => t.Site).Select(t => new NeNativeDispatchTable(t.Site, t.TableBase!.Value, t.Entries.Select(e => new NeNativeDispatchSlot(e.Index, e.Slot, e.Target, nativeEntries[Symbol(e.Target)])).ToArray())).ToArray(), rejected);
-        return new(report, linked, nativeEntries, selectors);
+        var report = new NeControlFlowReport("NeControlFlowResolution.v1", executable.Sha256, Convert.ToHexString(SHA256.HashData(linked.Bytes)).ToLowerInvariant(), graph.SymbolVerification, "Whole-program static native block linking. Every admitted original instruction boundary has an actual emitted AMD64 entry (interior entries have prologue thunks). Static transfers use original selectors/offsets; imports have distinct identity-only slots, not invented contracts. Bounded tables retain exact target sets. Dynamic calls/jumps/returns select only registered compiled entries. Basic-block dispatch reads no original opcode stream, performs no JIT and never interprets guest instructions. Competing fallthrough interpretations remain rejected; no FatalExit non-return contract is assumed. Runtime compatibility, complete memory/lifecycle and PE packaging remain later milestones.", new(directSites, indirectSites, returnSites, sites.SelectMany(s => s.OriginalTargets.Select(a => a.Identity).Concat(s.ImportTargets)).Distinct().Count(), sites.Count(s => s.VerifiedTargetSet), sites.Count(s => s.Kind == "Indirect" && !s.VerifiedTargetSet), sites.Count(s => s.DynamicResolver), unsupported, sites.Count(s => s.Kind == "InterruptService"), entries.Count, blockCount, linked.Bytes.Length, unsupported == 0, false), entries.OrderBy(e => e.Original).ToArray(), imports, sites.OrderBy(s => s.Site).ToArray(), fixups.AsReadOnly(), tables.Values.Where(t => t.Resolved).OrderBy(t => t.Site).Select(t => new NeNativeDispatchTable(t.Site, t.TableBase!.Value, t.Entries.Select(e => new NeNativeDispatchSlot(e.Index, e.Slot, e.Target, nativeEntries.TryGetValue(Symbol(e.Target), out int slotOffset)
+                ? slotOffset
+                : -1)).ToArray())).ToArray(), rejected);
+        return new(report, linked, nativeEntries, selectors)
+        {
+            Blocks = irBlocks,
+            BlockEntries = blockEntries,
+            SelectorBindings = selectorBindings,
+            AddressBindings = addressBindings
+        };
     }
 }
 
@@ -417,7 +462,8 @@ public sealed record NeWholeTaskServiceOptions(byte[] UtilityImage, string Modul
 public sealed class NeWholeProgramControlProgram : IDisposable
 {
     private readonly NeLoadedProgram _image;
-    private readonly NativeWin16Body _native;
+    private readonly NativeWin16Body? _native;
+    private readonly Win16ManagedCode? _managed;
     private readonly Win16ProgramControl _control;
     private bool _disposed;
     public NeWholeProgramControlArtifact Artifact
@@ -501,7 +547,10 @@ public sealed class NeWholeProgramControlProgram : IDisposable
 
     private readonly List<string> _lifecycleCalls = [];
     private readonly WindowsTaskGuiBackend? _windowsGuiBackend;
-    public NeWholeProgramControlProgram(byte[] bytes, NeVerifiedSymbols? symbols = null, long maximumTransfers = 1000000, bool initializeKernelServices = false, string? workingDirectory = null, IWin16GuiBackend? guiBackend = null, NeTaskLifecycleOptions? lifecycleOptions = null, NeWholeTaskServiceOptions? taskServicesOptions = null)
+    /// <param name="artifact">A previously compiled control artifact for <paramref name="bytes"/>; compiled here when omitted.</param>
+    /// <param name="managedCode">IL-translated blocks for the artifact. When supplied, blocks run through the host JIT
+    /// (arm64 or x64) instead of in-process AMD64 machine code.</param>
+    public NeWholeProgramControlProgram(byte[] bytes, NeVerifiedSymbols? symbols = null, long maximumTransfers = 1000000, bool initializeKernelServices = false, string? workingDirectory = null, IWin16GuiBackend? guiBackend = null, NeTaskLifecycleOptions? lifecycleOptions = null, NeWholeTaskServiceOptions? taskServicesOptions = null, NeWholeProgramControlArtifact? artifact = null, Win16ManagedCode? managedCode = null)
     {
         if (taskServicesOptions is not null)
         {
@@ -532,7 +581,9 @@ public sealed class NeWholeProgramControlProgram : IDisposable
             throw new ArgumentException("Task lifecycle requires kernel services.", nameof(lifecycleOptions));
         }
 
-        Artifact = NeWholeProgramControlCompiler.Compile(bytes, symbols);
+        Artifact = artifact ?? NeWholeProgramControlCompiler.Compile(bytes, symbols, managedCode is null
+            ? NeCodeBackend.Amd64
+            : NeCodeBackend.Ir);
         if (!Artifact.Report.Summary.AllStaticTargetsResolved)
         {
             throw new InvalidDataException("Unproven static transfers prevent execution.");
@@ -543,10 +594,26 @@ public sealed class NeWholeProgramControlProgram : IDisposable
         NativeWin16Body? code = null;
         try
         {
-            code = new(Artifact.Code, Artifact.NativeEntries);
-            _native = code;
             Dispatcher = new();
-            var approved = Artifact.Report.Entries.Select(e => new Win16ProgramBinding(e.RuntimeAddress, Win16ProgramAddressKind.Code, e.Original.Identity, (ref MachineState state) => _native.Invoke(ref state, _image.Memory, Dispatcher, e.NativeSymbol))).Concat(Artifact.Report.Imports.Where(i => i.Kind != "Constant").Select(i => new Win16ProgramBinding(i.RuntimeAddress, Win16ProgramAddressKind.Import, i.Import.Identity, null)));
+            Win16NativeBlock Entry(NeControlEntry e)
+            {
+                string symbol = e.NativeSymbol;
+                return _managed is { } managed
+                    ? (ref MachineState state) => managed.Invoke(ref state, _image.Memory, Dispatcher, symbol)
+                    : (ref MachineState state) => _native!.Invoke(ref state, _image.Memory, Dispatcher, symbol);
+            }
+
+            if (managedCode is not null)
+            {
+                _managed = managedCode;
+            }
+            else
+            {
+                code = new(Artifact.Code, Artifact.NativeEntries);
+                _native = code;
+            }
+
+            var approved = Artifact.Report.Entries.Select(e => new Win16ProgramBinding(e.RuntimeAddress, Win16ProgramAddressKind.Code, e.Original.Identity, Entry(e))).Concat(Artifact.Report.Imports.Where(i => i.Kind != "Constant").Select(i => new Win16ProgramBinding(i.RuntimeAddress, Win16ProgramAddressKind.Import, i.Import.Identity, null)));
             _control = new(approved, _image.Memory, Dispatcher, maximumTransfers: maximumTransfers);
             TaskMemory = new(_image, Dispatcher);
             if (initializeKernelServices)
@@ -704,7 +771,7 @@ public sealed class NeWholeProgramControlProgram : IDisposable
         KernelServices?.Dispose();
         TaskMemory.Dispose();
         _control.Dispose();
-        _native.Dispose();
+        _native?.Dispose();
         _image.Dispose();
         _disposed = true;
     }
