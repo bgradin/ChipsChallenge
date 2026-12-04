@@ -9,11 +9,12 @@ namespace ChipShift64.Mac;
 /// Built from AppKit controls; main thread only.</summary>
 internal sealed class MacOsTranslationWindow : IWindowEvents
 {
-    private const double Width = 720, Height = 340, Margin = 18, ButtonWidth = 190;
+    private const double Width = 720, Height = 374, Margin = 18, ButtonWidth = 190;
     private const nint FlexibleWidth = 2, FlexibleLeft = 1, FlexibleBottom = 8, FlexibleHeight = 16;
 
     private readonly nint _window, _content;
-    private readonly nint _source, _destination, _browse, _chooseOutput, _translate, _cancel, _openFolder, _status, _progress;
+    private readonly nint _target, _source, _destination, _browse, _chooseOutput, _translate, _cancel, _openFolder, _status, _progress;
+    private readonly TranslationService _service = TranslationTargets.CreateService();
     private CancellationTokenSource? _cancellation;
     private bool _closeWhenDone;
 
@@ -22,27 +23,33 @@ internal sealed class MacOsTranslationWindow : IWindowEvents
         _window = Msg(Msg(Class("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", new CGRect(0, 0, Width, Height), 1 | 2 | 4 | 8, 2, false);
         Msg(_window, "setReleasedWhenClosed:", false);
         Msg(_window, "setTitle:", Str("ChipShift64"));
-        Msg(_window, "setContentMinSize:", new CGSize(640, 330));
+        Msg(_window, "setContentMinSize:", new CGSize(640, 364));
         _content = Msg(_window, "contentView");
 
         double fieldWidth = Width - Margin * 2 - ButtonWidth - 10;
-        Label("Translate your original Chip’s Challenge into a native macOS application.", 18, 20);
-        Label("Original application", 52, 17);
-        _source = Field("Original CHIPS.EXE", 74, fieldWidth);
-        _browse = Button("Choose CHIPS.EXE…", Width - Margin - ButtonWidth, 70, ButtonWidth, FlexibleLeft, SelectSource);
-        Label("Output (existing files are never replaced)", 110, 17);
-        _destination = Field("Output macOS application", 132, fieldWidth);
-        _chooseOutput = Button("Change output…", Width - Margin - ButtonWidth, 128, ButtonWidth, FlexibleLeft, SelectOutput);
-        _translate = Button("Translate", Margin, 170, 110, 0, () => _ = TranslateAsync());
-        _cancel = Button("Cancel", Margin + 118, 170, 100, 0, CancelTranslation);
-        _openFolder = Button("Open output folder", Margin + 226, 170, 170, 0, OpenOutputFolder);
-        _progress = Msg(Msg(Class("NSProgressIndicator"), "alloc"), "initWithFrame:", Frame(Margin, 210, Width - Margin * 2, 12));
+        Label("Translate your original Chip’s Challenge into a native macOS application or a Nintendo 64 ROM.", 18, 20);
+        _target = Msg(Msg(Class("NSPopUpButton"), "alloc"), "initWithFrame:", Frame(Margin, 48, 260, 26));
+        Msg(_target, "addItemWithTitle:", Str("macOS application"));
+        Msg(_target, "addItemWithTitle:", Str("Nintendo 64 ROM"));
+        Msg(_target, "setAccessibilityLabel:", Str("Output type"));
+        AppKit.SetAction(_target, TargetChanged);
+        Add(_target, 0);
+        Label("Original application", 86, 17);
+        _source = Field("Original CHIPS.EXE", 108, fieldWidth);
+        _browse = Button("Choose CHIPS.EXE…", Width - Margin - ButtonWidth, 104, ButtonWidth, FlexibleLeft, SelectSource);
+        Label("Output (existing files are never replaced)", 144, 17);
+        _destination = Field("Output", 166, fieldWidth);
+        _chooseOutput = Button("Change output…", Width - Margin - ButtonWidth, 162, ButtonWidth, FlexibleLeft, SelectOutput);
+        _translate = Button("Translate", Margin, 204, 110, 0, () => _ = TranslateAsync());
+        _cancel = Button("Cancel", Margin + 118, 204, 100, 0, CancelTranslation);
+        _openFolder = Button("Open output folder", Margin + 226, 204, 170, 0, OpenOutputFolder);
+        _progress = Msg(Msg(Class("NSProgressIndicator"), "alloc"), "initWithFrame:", Frame(Margin, 244, Width - Margin * 2, 12));
         Msg(_progress, "setIndeterminate:", true);
         Msg(_progress, "setStyle:", (nint)0);
         Msg(_progress, "setHidden:", true);
         Add(_progress, FlexibleWidth);
         _status = Msg(Class("NSTextField"), "wrappingLabelWithString:", Str("Choose your original CHIPS.EXE to begin."));
-        Msg(_status, "setFrame:", Frame(Margin, 232, Width - Margin * 2, Height - 232 - Margin));
+        Msg(_status, "setFrame:", Frame(Margin, 266, Width - Margin * 2, Height - 266 - Margin));
         Add(_status, FlexibleWidth | FlexibleHeight);
         Enable(_chooseOutput, false);
         Enable(_translate, false);
@@ -113,19 +120,38 @@ internal sealed class MacOsTranslationWindow : IWindowEvents
         }
 
         Msg(_source, "setStringValue:", Str(source));
-        Msg(_destination, "setStringValue:", Str(Path.Combine(Path.GetDirectoryName(source)!, "CHIPS.app")));
+        Msg(_destination, "setStringValue:", Str(Path.Combine(Path.GetDirectoryName(source)!, DefaultOutputName)));
         Enable(_chooseOutput, true);
         Enable(_translate, true);
         Enable(_openFolder, false);
         SetStatus("Ready. Original data, saves and existing output files will be preserved.");
     }
 
+    private TranslationTarget Target => Msg(_target, "indexOfSelectedItem") == 1 ? TranslationTarget.N64Rom : TranslationTarget.MacOsCurrentArchitecture;
+
+    private string DefaultOutputName => Target == TranslationTarget.MacOsCurrentArchitecture
+        ? "CHIPS.app"
+        : _service.Targets.Single(t => t.Target == Target).DefaultOutputName;
+
+    /// <summary>Switching the output type renames the proposed output to the new type's default, in the same folder.</summary>
+    private void TargetChanged()
+    {
+        string destination = Text(_destination);
+        if (destination.Length > 0)
+        {
+            Msg(_destination, "setStringValue:", Str(Path.Combine(Path.GetDirectoryName(destination)!, DefaultOutputName)));
+            Enable(_openFolder, false);
+        }
+    }
+
     private void SelectOutput()
     {
         nint panel = Msg(Class("NSSavePanel"), "savePanel");
-        Msg(panel, "setTitle:", Str("Choose a new application name"));
+        Msg(panel, "setTitle:", Str(Target == TranslationTarget.MacOsCurrentArchitecture
+            ? "Choose a new application name"
+            : "Choose a new ROM name"));
         Msg(panel, "setNameFieldStringValue:", Str(Path.GetFileName(Text(_destination))));
-        Msg(panel, "setAllowedFileTypes:", Types("app"));
+        Msg(panel, "setAllowedFileTypes:", Types(Path.GetExtension(DefaultOutputName).TrimStart('.')));
         if (Path.GetDirectoryName(Text(_source)) is { Length: > 0 } folder)
         {
             Msg(panel, "setDirectoryURL:", Msg(Class("NSURL"), "fileURLWithPath:", Str(folder)));
@@ -152,6 +178,7 @@ internal sealed class MacOsTranslationWindow : IWindowEvents
     private async Task TranslateAsync()
     {
         _cancellation = new CancellationTokenSource();
+        Enable(_target, false);
         Enable(_browse, false);
         Enable(_chooseOutput, false);
         Enable(_translate, false);
@@ -170,8 +197,11 @@ internal sealed class MacOsTranslationWindow : IWindowEvents
                     SetStatus(progress.Message);
                 }
             });
-            var result = await new TranslationService().TranslateAsync(new(Text(_source), Text(_destination), TranslationTarget.MacOsCurrentArchitecture), reporter, current.Token);
-            SetStatus($"Created {result.Output}.");
+            TranslationTarget target = Target;
+            var result = await _service.TranslateAsync(new(Text(_source), Text(_destination), target), reporter, current.Token);
+            SetStatus(target == TranslationTarget.MacOsCurrentArchitecture
+                ? $"Created {result.Output}."
+                : $"Created {result.Output}. Load it in a Nintendo 64 emulator or flash cart.");
             Enable(_openFolder, true);
         }
         catch (OperationCanceledException)
@@ -193,6 +223,7 @@ internal sealed class MacOsTranslationWindow : IWindowEvents
             Msg(_progress, "stopAnimation:", 0);
             Msg(_progress, "setHidden:", true);
             Enable(_cancel, false);
+            Enable(_target, true);
             Enable(_browse, true);
             Enable(_chooseOutput, true);
             Enable(_translate, true);

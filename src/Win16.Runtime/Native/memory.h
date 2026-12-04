@@ -16,6 +16,9 @@ typedef struct Segment
     u8 *bytes;
     SegmentBacking *backing;
     u32 origin, limit, alias, locks;
+#ifdef WIN16_SEGMENT_CACHE
+    u32 writeChecked; /* segment_generation when writable() last scanned for code aliases */
+#endif
 } Segment;
 typedef struct Allocation
 {
@@ -78,12 +81,43 @@ static void zero(void *data, u32 count)
     }
 }
 
+#ifdef WIN16_SEGMENT_CACHE
+/* Platforms where walking the segment list on every guest memory access is too slow remember recent
+ * lookups. Anything that changes which segments exist, or their permissions or storage, advances the
+ * generation, which empties the cache. */
+static u32 segment_generation = 1;
+static struct
+{
+    Runtime *runtime;
+    Segment *segment;
+    u32 generation;
+    u16 selector;
+} segment_cache[64];
+#define SEGMENTS_CHANGED() (segment_generation++)
+#else
+#define SEGMENTS_CHANGED() ((void)0)
+#endif
+
 static Segment *find_segment(Runtime *r, u16 selector)
 {
+#ifdef WIN16_SEGMENT_CACHE
+    u32 slot = (selector ^ (selector >> 6)) & 63;
+    if (segment_cache[slot].generation == segment_generation && segment_cache[slot].selector == selector &&
+        segment_cache[slot].runtime == r)
+    {
+        return segment_cache[slot].segment;
+    }
+#endif
     for (Segment *s = r->segments; s; s = s->next)
     {
         if (s->selector == selector)
         {
+#ifdef WIN16_SEGMENT_CACHE
+            segment_cache[slot].runtime = r;
+            segment_cache[slot].segment = s;
+            segment_cache[slot].generation = segment_generation;
+            segment_cache[slot].selector = selector;
+#endif
             return s;
         }
     }
@@ -134,6 +168,7 @@ static void attach(Runtime *r, Segment *s)
     s->next = r->segments;
     r->segments = s;
     r->count++;
+    SEGMENTS_CHANGED();
     if (r->observe)
     {
         r->observe(r, 0, 8, s->selector);
@@ -175,6 +210,7 @@ static void unmap(Runtime *r, u16 selector)
         if (s->selector == selector)
         {
             *p = s->next;
+            SEGMENTS_CHANGED();
             release_segment(r, s);
             r->count--;
             return;
@@ -191,6 +227,10 @@ static int writable(Runtime *r, Segment *s, u16 offset, u32 bytes)
     {
         return 0;
     }
+#ifdef WIN16_SEGMENT_CACHE
+    if (s->writeChecked != segment_generation)
+    {
+#endif
     for (Segment *v = r->segments; v; v = v->next)
     {
         if (v->backing == s->backing && (v->permissions & 4))
@@ -198,6 +238,10 @@ static int writable(Runtime *r, Segment *s, u16 offset, u32 bytes)
             s->backing->executable = 1;
         }
     }
+#ifdef WIN16_SEGMENT_CACHE
+        s->writeChecked = segment_generation;
+    }
+#endif
     if (s->backing->executable || (s->permissions & 4))
     {
         if (r->codeWriteCount != 0xffffffff)
@@ -283,6 +327,7 @@ static void replace_backing(Runtime *r, Segment *s, Segment *replacement)
     u32 references = old->references;
     b->references = references;
     old->references = 1;
+    SEGMENTS_CHANGED();
     for (Segment *v = r->segments; v; v = v->next)
     {
         if (v->backing == old)
@@ -569,6 +614,7 @@ static void destroy_runtime(Runtime *r)
         r->segments = s->next;
         release_segment(r, s);
     }
+    SEGMENTS_CHANGED();
     r->bytes = 0;
     r->count = 0;
     r->allocated = 0;

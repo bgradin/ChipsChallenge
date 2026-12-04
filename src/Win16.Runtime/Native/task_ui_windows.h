@@ -21,7 +21,7 @@ typedef struct UiPaint
     iptr window;
     u32 pointer;
     u16 dc;
-    u8 native[72];
+    u8 native[72] WIN16_NATIVE_ALIGN;
 } UiPaint;
 typedef struct UiDc
 {
@@ -559,7 +559,7 @@ static u32 ui_window_service(TaskUi *ui, UiArena *arena, State *state, u16 ordin
         cls->extra = ui_get16(source + 8);
         cls->instance = ui->instance;
         cls->menu = ui_get32(source + 18);
-        u8 native[72];
+        u8 native[72] WIN16_NATIVE_ALIGN;
         zero(native, 72);
         ui_put32(native, ui_get16(source));
         *(iptr *)(native + 8) = ui->windowProcedure;
@@ -915,7 +915,8 @@ static u32 ui_window_service(TaskUi *ui, UiArena *arena, State *state, u16 ordin
     }
     else if (ordinal == 109)
     {
-        u8 *dest = ui_buffer(r, a[0], 18, 1), native[48];
+        u8 *dest = ui_buffer(r, a[0], 18, 1);
+        u8 native[48] WIN16_NATIVE_ALIGN;
         if (!dest)
         {
             return 0;
@@ -959,7 +960,7 @@ static u32 ui_window_service(TaskUi *ui, UiArena *arena, State *state, u16 ordin
     }
     else if (ordinal == 113 || ordinal == 114 || ordinal == 178)
     {
-        u8 native[48];
+        u8 native[48] WIN16_NATIVE_ALIGN;
         ui_message_native(ui, arena, a[ordinal == 178
             ? 2
             : 0], native);

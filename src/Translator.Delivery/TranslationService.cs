@@ -11,21 +11,26 @@ namespace Translator.Delivery;
 public enum TranslationTarget
 {
     WindowsAmd64,
-    MacOsCurrentArchitecture
+    MacOsCurrentArchitecture,
+    /// <summary>A Nintendo 64 ROM; supplied by a registered <see cref="ITranslationTargetBuilder"/>.</summary>
+    N64Rom
 }
 
 public sealed record TranslationRequest(string Input, string? Output = null, TranslationTarget Target = TranslationTarget.WindowsAmd64);
 public sealed record TranslationProgress(string Stage, string Message);
 public sealed record TranslationResult(string Output, string Sha256, IReadOnlyList<string> CopiedAssets);
 /// <summary>Shared user-facing workflow. No file is replaced, and no game state is supplied.</summary>
-public sealed class TranslationService
+public sealed class TranslationService(params ITranslationTargetBuilder[] targets)
 {
+    /// <summary>Additional targets registered by the host application.</summary>
+    public IReadOnlyList<ITranslationTargetBuilder> Targets { get; } = Array.AsReadOnly(targets);
+
     // Original external filenames, not replacement content or game rules.
     public static IReadOnlyList<string> RequiredAssets { get; } = Array.AsReadOnly(new[] { "CHIPS.DAT", "BLIP2.WAV", "BUMMER.WAV", "CLICK3.WAV", "DITTY1.WAV", "DOOR.WAV", "OOF3.WAV", "POP2.WAV", "STRIKE.WAV", "TELEPORT.WAV", "WATER2.WAV", "CHIP01.MID", "CHIP02.MID" });
 
     public Task<TranslationResult> TranslateAsync(TranslationRequest request, IProgress<TranslationProgress>? progress = null, CancellationToken cancellationToken = default) => Task.Run(() => Translate(request, progress, cancellationToken), cancellationToken);
 
-    private static TranslationResult Translate(TranslationRequest request, IProgress<TranslationProgress>? progress, CancellationToken token)
+    private TranslationResult Translate(TranslationRequest request, IProgress<TranslationProgress>? progress, CancellationToken token)
     {
         void Report(string stage, string message)
         {
@@ -36,6 +41,16 @@ public sealed class TranslationService
         if (request.Target == TranslationTarget.MacOsCurrentArchitecture)
         {
             return TranslateMacOs(request, Report, token);
+        }
+
+        if (request.Target != TranslationTarget.WindowsAmd64)
+        {
+            var builder = Targets.FirstOrDefault(t => t.Target == request.Target) ?? throw new NotSupportedException($"The {request.Target} target is not available in this translator.");
+            Report("Validating", "Checking the original executable and required companion files…");
+            var inputs = TranslationInputs.Load(request.Input);
+            string target = Path.GetFullPath(request.Output ?? Path.Combine(inputs.SourceDirectory, builder.DefaultOutputName));
+            TranslationFiles.RequireNewOutput(target, Path.GetExtension(builder.DefaultOutputName));
+            return builder.Build(inputs, target, Report, token);
         }
 
         Report("Validating", "Checking the original executable and required companion files…");
@@ -375,15 +390,7 @@ public sealed class TranslationService
         }
     }
 
-    private static byte[] ReadRequired(string path)
-    {
-        if (!File.Exists(path))
-        {
-            throw new FileNotFoundException($"Required input is missing: {path}. Restore it beside the original CHIPS.EXE and retry.", path);
-        }
-
-        return File.ReadAllBytes(path);
-    }
+    private static byte[] ReadRequired(string path) => TranslationFiles.ReadRequired(path);
 
     private static void WriteStaged(string path, byte[] bytes)
     {
@@ -392,14 +399,7 @@ public sealed class TranslationService
         file.Flush(flushToDisk: true);
     }
 
-    private static void CheckSpace(string directory, long required)
-    {
-        long available = new DriveInfo(Path.GetPathRoot(directory)!).AvailableFreeSpace;
-        if (available < required)
-        {
-            throw new IOException($"Not enough free space in {directory}. Free at least {required / (1024 * 1024) + 1} MiB and retry.");
-        }
-    }
+    private static void CheckSpace(string directory, long required) => TranslationFiles.CheckSpace(directory, required);
 
     public static void ValidateExecutable(byte[] executable)
     {

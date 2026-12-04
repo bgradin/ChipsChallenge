@@ -3,23 +3,20 @@
 [![CI](https://github.com/bgradin/ChipsChallenge/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/bgradin/ChipsChallenge/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/bgradin/ChipsChallenge/branch/master/graph/badge.svg)](https://codecov.io/gh/bgradin/ChipsChallenge)
 
-ChipShift64 translates the original Windows 16-bit Chip’s Challenge into a native
-64-bit Windows executable or a host-architecture macOS application bundle.
+ChipShift64 translates the original Windows 16-bit Chip’s Challenge into a variety of target formats:
+- 64-bit Windows executable
+- ARM or Intel macOS application bundle
+- Nintendo 64 ROM
 
 It reads the original NE executable, discovers code
 from entry points, relocations and control flow, lowers instructions through an
-intermediate representation, and links AMD64 code with a Win16 compatibility
-payload into a PE32+ executable. The original game logic is preserved, while the
+intermediate representation, and links code with a Win16 compatibility
+payload. The original game logic is preserved, while the
 compatibility layer supplies memory, windowing, graphics, audio and other Windows
-services. Embedded resources are preserved or converted; the built-in HC30 /
-WinHelp 3.0 converter produces HTML Help without an external help compiler.
-Unsupported inputs or unresolved required dependencies stop delivery. The
-resulting `CHIPS64.EXE` runs directly on x64 Windows, without a 16-bit Windows
-environment or an installed .NET runtime.
+services. Embedded resources are preserved or converted, and unsupported inputs or unresolved required dependencies stop delivery.
 
 The project targets a verified edition of the original game. It is not a general
-Win16 application converter. Translation preserves the original game’s logic;
-“64” refers to the executable architecture, not higher-resolution artwork.
+Win16 application converter.
 
 **This repository contains no original Chip’s Challenge source code, game binaries
 or game assets**, including artwork, levels, music, sound effects and help content.
@@ -37,6 +34,9 @@ You must supply your own lawfully obtained game files.
   companion game assets and help files.
 - **To launch the macOS application:** the matching .NET 10 Runtime. The player
   and original game resources are contained in the generated `.app` bundle.
+- **To play the Nintendo 64 ROM:** an N64 emulator, or a flash cartridge on real
+  hardware, that boots homebrew ROMs. The ROM is self-contained and runs on a
+  standard 4 MiB console; see [Nintendo 64 ROM](#nintendo-64-rom).
 - **Original files:** your own copy of the supported game and its companion files,
   listed below. ChipShift64 does not supply the original game assets.
 
@@ -122,6 +122,56 @@ Exit codes are `0` for success, `2` for invalid input, usage or I/O errors, and
 `130` for cancellation. Use `--help` to display command usage. Cancellation
 removes incomplete output.
 
+### Nintendo 64 ROM
+
+Both Windows and Mac translator apps can also create a Nintendo 64 ROM. On Windows, select
+**Nintendo 64 ROM** next to **Create:**; on macOS, choose **Nintendo 64 ROM** as the
+output type. The output defaults to `CHIPS.z64` beside the original. From a script,
+add `--target n64`:
+
+```sh
+ChipShift64 translate --input "/path/to/CHIPS.EXE" --target n64
+# Optional: --output "/another/existing/folder/CHIPS.z64"
+```
+
+The same output rules apply: an existing ROM is never replaced. The ROM is a
+single file containing the translated game, its data, sounds and music; the
+original files are no longer needed to play it.
+
+The original program is statically translated to MIPS code for the console's
+VR4300 CPU and runs on bare metal, with no emulation or interpretation of x86
+code. A small runtime supplies the Win32 services the game uses: windows,
+drawing, dialogs, menus, timers, sound and saved settings. The game is shown at
+its original size in the middle of a 640×480 TV picture.
+
+The controller replaces the keyboard and mouse:
+
+| Button | Action |
+| --- | --- |
+| D-pad or analog stick | Move Chip (the arrow keys) |
+| L / R | Previous / next level (the game's own Level menu shortcuts) |
+| Start | Open or close the game's menu, shown full screen; the game pauses while it is open |
+| D-pad, A, B | In the menu: choose an item with up and down, open it with A or right, go back with B or left |
+| A / B | In dialogs: confirm / cancel; up and down change the selection, left and right move between controls |
+
+Some commands are left out because a console cannot use them: **Pause** (opening
+the menu pauses the game), **Exit**, **Go To**, and the **Help** menu. Password
+prompts are not shown, so Next and Previous only move to levels the game already
+knows. Progress, best times and settings are saved to the cartridge's
+battery-backed SRAM (256 Kbit) after every change. As in the original, music and
+sound effects start disabled on a new save; turn them on from the **Options**
+menu.
+
+Music is rendered at translation time with the translating machine's General MIDI
+instrument bank (`gm.dls` on Windows, `gs_instruments.dls` on macOS), or with a
+built-in set when it has none, so the ROM's music may differ slightly between
+the two.
+
+The ROM runs in the console's standard 4 MiB of memory and uses an Expansion
+Pak's extra memory when one is present. It boots with the open-source
+[libdragon](https://github.com/DragonMinded/libdragon) IPL3 boot code (public
+domain) and the common CIC-6102 security chip, as most homebrew ROMs do.
+
 ## Build from source
 
 The `Translator.*` projects implement the compiler, packaging and developer tools;
@@ -134,6 +184,17 @@ applications are split by platform:
 | `ChipShift64.Common` | Platform-neutral host library: the `ITranslatorHost` contract, the shared command line, and `ChipShift64.Platform.props` (single-file publishing settings every platform application imports). |
 | `ChipShift64.Windows` | Windows translator: Windows Forms UI and console attachment. |
 | `ChipShift64.Mac` | macOS translator and the player inside generated `CHIPS.app` bundles: AppKit windows and menus, Core Text fonts, AVFoundation/AudioToolbox audio, all called directly through the Objective-C runtime and C APIs. |
+| `ChipShift64.N64` | The Nintendo 64 ROM target both translators offer: the Chip's Challenge controls and menu profile, ROM title and save type. |
+| `ChipShift64.N64.Runtime` | Win16 programs on the Nintendo 64: the shared Win16 runtime with N64 implementations of the Win32 services it calls (including a single-task desktop), the MIPS back end for translated code, and the linker that produces the bootable program. |
+
+The `N64.*` projects are reusable Nintendo 64 libraries with nothing specific to
+Win16 or Chip's Challenge, so other N64 programs can build on them:
+
+| Project | Contents |
+| --- | --- |
+| `N64.Runtime` | A bare-metal runtime library in C (boot, hardware access, heap, ROM file system, SRAM saves, audio mixer and MIDI synthesizer), a build helper that links it with a program's own native code, and the placement of a program after its prebuilt runtime. |
+| `N64.CodeGen` | A MIPS III assembler with labels and relocations. |
+| `N64.Rom` | ROM packaging: header, IPL3 boot code, CIC-6102 check code, ELF image, ROM file system, and WAV and MIDI conversion for the runtime's audio. |
 
 Platform APIs belong only in a `ChipShift64.<Platform>` project. To add a platform,
 create `src/ChipShift64.<Platform>`, import `../ChipShift64.Common/ChipShift64.Platform.props`,
@@ -213,6 +274,22 @@ python tests/Translator.TestSupport/Native/test_native_source.py
 Rebuilding native payloads additionally requires GCC, GNU binutils and
 clang-format 18. See the [native development guide](src/Win16.Runtime/Native/README.md)
 for regeneration commands and deeper native verification.
+
+The Nintendo 64 runtime payload (`src/ChipShift64.N64.Runtime/RuntimePayload.bin`)
+is checked in like the others. Rebuild it after changing its native sources, or
+those of `N64.Runtime` or `Win16.Runtime`, with LLVM (clang with the MIPS backend,
+ld.lld and llvm-objcopy) and clang-format, for example from Homebrew
+(`brew install llvm lld`):
+
+```sh
+PATH="$(brew --prefix llvm)/bin:$PATH" python3 src/ChipShift64.N64.Runtime/Native/rebuild_payload.py
+# Check that the checked-in payload is current instead:
+PATH="$(brew --prefix llvm)/bin:$PATH" python3 src/ChipShift64.N64.Runtime/Native/rebuild_payload.py --check
+```
+
+N64 tests run the ROMs in a headless console emulator (`tests/N64.TestSupport`), so
+they need no emulator or hardware. With `CHIPS_NE_INPUT` set, they also play the
+translated game on it.
 
 ## CI and releases
 

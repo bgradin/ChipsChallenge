@@ -156,9 +156,10 @@ public sealed class Win16IlProgramGenerator
             case "CLD":
             case "STD":
                 Require(0);
+                // STD sets only DF, as in the AMD64 lowering (OR 0x400); it must not clear the other flags.
                 UpdateFlags(item.Operation == "CLD"
                     ? ~0x400
-                    : 0, item.Operation == "STD"
+                    : -1, item.Operation == "STD"
                     ? 0x400
                     : 0);
                 break;

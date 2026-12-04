@@ -24,7 +24,7 @@ public sealed class CommandLineTranslatorHost(bool showHelpWhenEmpty) : ITransla
         try
         {
             string[] command = showHelpWhenEmpty && args.Length == 0 ? ["--help"] : args;
-            return TranslationCommand.RunAsync(command, Console.Out, Console.Error, cancellation.Token).GetAwaiter().GetResult();
+            return TranslationCommand.RunAsync(TranslationTargets.CreateService(), command, Console.Out, Console.Error, cancellation.Token).GetAwaiter().GetResult();
         }
         finally
         {

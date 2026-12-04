@@ -153,7 +153,7 @@ static u32 mm_mci(TaskModules *m, UiArena *arena, u16 device, u16 command, u32 f
         {
             values[i] = ui_get32(source + i * 4);
         }
-        u8 native[36];
+        u8 native[36] WIN16_NATIVE_ALIGN;
         zero(native, sizeof(native));
         if (flags & 1)
         {
@@ -225,7 +225,7 @@ static u32 mm_mci(TaskModules *m, UiArena *arena, u16 device, u16 command, u32 f
         {
             return 0;
         }
-        u8 native[24];
+        u8 native[24] WIN16_NATIVE_ALIGN;
         zero(native, 24);
         if (flags & 1)
         {
@@ -257,7 +257,7 @@ static u32 mm_mci(TaskModules *m, UiArena *arena, u16 device, u16 command, u32 f
         {
             return 0;
         }
-        u8 native[16];
+        u8 native[16] WIN16_NATIVE_ALIGN;
         zero(native, 16);
         if (flags & 1)
         {
