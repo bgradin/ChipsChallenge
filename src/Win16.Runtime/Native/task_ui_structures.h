@@ -78,7 +78,7 @@ static u32 ui_graphics(TaskUi *ui, UiArena *arena, u16 ordinal, const u32 *a)
         }
         else if (type == 6 && capacity >= 50)
         {
-            u8 font[92];
+            u8 font[92] WIN16_NATIVE_ALIGN;
             zero(font, 92);
             if (!UI_CALL(ui, GetObjectW, object, 92, (iptr)font))
             {
@@ -469,7 +469,7 @@ static u32 ui_user_structure(TaskUi *ui, UiArena *b, State *s, u16 ordinal, cons
     {
         if (a[0] == ui->instance)
         {
-            u8 message[48];
+            u8 message[48] WIN16_NATIVE_ALIGN;
             zero(message, 48);
             UI_CALL(ui, PeekMessageW, (iptr)message, 0, 0, 0, 0);
             result = 1;

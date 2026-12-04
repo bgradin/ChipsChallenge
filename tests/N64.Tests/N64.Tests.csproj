@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsPackable>false</IsPackable><IsTestProject>true</IsTestProject><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1"/>
+    <PackageReference Include="xunit" Version="2.9.3"/>
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all"/>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/N64.Rom/N64.Rom.csproj"/>
+    <ProjectReference Include="../../src/N64.CodeGen/N64.CodeGen.csproj"/>
+    <ProjectReference Include="../../src/N64.Runtime/N64.Runtime.csproj"/>
+    <ProjectReference Include="../N64.TestSupport/N64.TestSupport.csproj"/>
+  </ItemGroup>
+</Project>

@@ -63,54 +63,7 @@ public static class NeWholeProgramPackager
             bindings.Add((import.RuntimeAddress, 2, offset));
         }
 
-        var resources = new List<NePackageResource>();
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-        using var mainCatalog = new NeResourceCatalog(source);
-        using var utilityCatalog = new NeResourceCatalog(utility);
-        writer.Write(0x374b5457u);
-        writer.Write(enterOriginalStartup
-            ? 2u
-            : 1u);
-        writer.Write((uint)MachineState.AbiSize);
-        writer.Write((uint)image.Report.Segments.Count);
-        writer.Write((uint)bindings.Count);
-        writer.Write((uint)mainCatalog.Resources.Count);
-        writer.Write((uint)utilityCatalog.Resources.Count);
-        writer.Write(checked((ushort)image.Report.InitialRegisters.HeapOffset!.Value));
-        writer.Write(image.Report.InitialRegisters.HeapSize);
-        var state = image.InitialState;
-        writer.Write(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref state, 1)));
-        writer.Write((uint)state.CS << 16 | state.IP);
-        foreach (var s in image.Report.Segments)
-        {
-            writer.Write(s.Selector);
-            writer.Write((ushort)((s.CanRead
-                ? 1
-                : 0) | (s.CanWrite
-                ? 2
-                : 0) | (!s.IsData
-                ? 4
-                : 0)));
-            writer.Write((uint)s.AllocatedLength);
-            // Zero BSS is described by allocation length. Initialized bytes already contain all fixups.
-            writer.Write((uint)s.InitializedLength);
-            writer.Write(image.Memory.ReadBytes(s.Selector, 0, s.InitializedLength));
-        }
-
-        foreach (var b in bindings.OrderBy(b => b.Address.Segment).ThenBy(b => b.Address.Offset))
-        {
-            writer.Write(b.Address.Segment);
-            writer.Write(b.Address.Offset);
-            writer.Write(b.Kind);
-            writer.Write((ushort)0);
-            writer.Write((uint)b.Offset);
-        }
-
-        Catalog("CHIPS", mainCatalog);
-        Catalog("WEP4UTIL", utilityCatalog);
-        writer.Flush();
-        byte[] descriptor = stream.ToArray();
+        var (descriptor, resources) = NeTaskImageWriter.Write(image, source, utility, bindings.Select(b => new NeTaskImageBinding(b.Address, b.Kind, b.Offset)), enterOriginalStartup);
         byte[] entry = [0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0xba, 0, 0, 0, 0, 0x4c, 0x8d, 0x05, 0, 0, 0, 0, 0x41, 0xb9, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0];
         BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(8), descriptor.Length);
         BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(21), compiled.Count);
@@ -153,42 +106,6 @@ public static class NeWholeProgramPackager
                 : 1
         };
         return (pe.Bytes, manifest);
-
-        void Catalog(string module, NeResourceCatalog catalog)
-        {
-            for (int i = 1; i <= catalog.Resources.Count; i++)
-            {
-                var r = catalog.Extract(i);
-                var (conversion, derived) = ConvertResource(r);
-                writer.Write((ushort)(r.Metadata.Type.Id ?? 0));
-                writer.Write((ushort)(r.Metadata.Identity.Id ?? 0));
-                Name(r.Metadata.Type.Name);
-                Name(r.Metadata.Identity.Name);
-                writer.Write((uint)r.Bytes.Length);
-                int at = (int)stream.Position;
-                writer.Write(r.Bytes);
-                writer.Write((uint)derived.Length);
-                int derivedAt = (int)stream.Position;
-                writer.Write(derived);
-                resources.Add(new(module, i, r.Metadata.Type, r.Metadata.Identity, r.Metadata.FileOffset, r.Bytes.Length, r.PayloadSha256, conversion, derived.Length, derived.Length == 0
-                    ? null
-                    : Hash(derived), at, derivedAt, module == "WEP4UTIL" && r.Metadata.Type.Id == 5 && r.Metadata.Identity.Id is 200 or 300
-                    ? "Preserved and converted; unimported Hall-of-Fame utility dialogs require original custom classes. None of the five imported utility contracts uses these templates."
-                    : r.Metadata.Type.Id is 2 or 4 or 5 or 9 or 12 or 14
-                        ? "Validated through real Windows APIs by the resource-smoke bootstrap; application loads follow original code; owned objects released at teardown."
-                        : "Raw catalog bytes/provenance verified independently; images/strings are consumed through their group/resource contracts."));
-            }
-        }
-
-
-        void Name(string? name)
-        {
-            byte[] b = name is null
-                ? []
-                : Encoding.Latin1.GetBytes(name + '\0');
-            writer.Write((uint)b.Length);
-            writer.Write(b);
-        }
     }
 
     internal static (string, byte[]) ConvertResource(NeExtractedResource r)

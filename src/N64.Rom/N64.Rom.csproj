@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Game-agnostic Nintendo 64 ROM packaging: header, boot code, ELF image, ROM file system and audio
+       conversion. Contains nothing specific to any one translated game. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <RootNamespace>N64.Rom</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- libdragon IPL3, production build r8 (Unlicense, public domain); see Assets/LICENSE-libdragon-ipl3.md. -->
+    <EmbeddedResource Include="Assets/ipl3_prod.z64" LogicalName="N64.Rom.ipl3_prod.z64" />
+  </ItemGroup>
+</Project>

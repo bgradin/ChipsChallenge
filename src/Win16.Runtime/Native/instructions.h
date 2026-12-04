@@ -177,21 +177,29 @@ ABI NOINLINE void __win16_string(Runtime *r, State *s, u32 op, u16 prefix)
     }
 }
 
+/* 32-bit register = low word (State fields 0..7) | high word (State.high). State's u16 fields are in
+ * host byte order: little-endian on Windows, big-endian when WIN16_BIG_ENDIAN (e.g. Nintendo 64). */
+#ifdef WIN16_BIG_ENDIAN
+#define STATE_LOW_BYTE 1
+#else
+#define STATE_LOW_BYTE 0
+#endif
+
 static unsigned long long dreg(State *s, u32 index)
 {
     u8 *p = (u8 *)s;
-    u32 off = index * 2;
-    return p[off] | ((u32)p[off + 1] << 8) | ((u32)p[28 + off] << 16) | ((u32)p[29 + off] << 24);
+    u32 off = index * 2 + STATE_LOW_BYTE, high = STATE_LOW_BYTE ? off - 1 : off + 1;
+    return p[off] | ((u32)p[high] << 8) | ((u32)p[28 + off] << 16) | ((u32)p[28 + high] << 24);
 }
 
 static void set_dreg(State *s, u32 index, u32 value)
 {
     u8 *p = (u8 *)s;
-    u32 off = index * 2;
+    u32 off = index * 2 + STATE_LOW_BYTE, high = STATE_LOW_BYTE ? off - 1 : off + 1;
     p[off] = (u8)value;
-    p[off + 1] = (u8)(value >> 8);
+    p[high] = (u8)(value >> 8);
     p[28 + off] = (u8)(value >> 16);
-    p[29 + off] = (u8)(value >> 24);
+    p[28 + high] = (u8)(value >> 24);
 }
 
 ABI NOINLINE void __win16_divide(Runtime *r, State *s, u32 divisor, u16 form)

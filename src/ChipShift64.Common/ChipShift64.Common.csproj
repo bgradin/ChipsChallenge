@@ -5,5 +5,8 @@
     <RootNamespace>ChipShift64</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Translator.Delivery/Translator.Delivery.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Translator.Delivery/Translator.Delivery.csproj" />
+    <ProjectReference Include="../ChipShift64.N64/ChipShift64.N64.csproj" />
+  </ItemGroup>
 </Project>

@@ -179,6 +179,20 @@ static int package_smoke(Runtime *r, TaskResources *catalog, int utility)
     return 0;
 }
 
+/* Memory limits; platforms with less RAM (e.g. Nintendo 64) predefine smaller ones. */
+#ifndef WIN16_HEAP_MAXIMUM
+#define WIN16_HEAP_MAXIMUM (32 * 1024 * 1024)
+#endif
+#ifndef WIN16_HEAP_BLOCKS
+#define WIN16_HEAP_BLOCKS 65536
+#endif
+#ifndef WIN16_GUEST_ALLOCATIONS
+#define WIN16_GUEST_ALLOCATIONS 16384
+#endif
+#ifndef WIN16_GUEST_BYTES
+#define WIN16_GUEST_BYTES (16 * 1024 * 1024)
+#endif
+
 ABI NOINLINE int __win16_package_bootstrap(const u8 *data, u32 length, const u8 *code,
                                            u32 codeBytes)
 {
@@ -212,15 +226,17 @@ ABI NOINLINE int __win16_package_bootstrap(const u8 *data, u32 length, const u8 
     {
         return 20;
     }
-    heap.maximum = 32 * 1024 * 1024;
-    heap.limit = 65536;
+    heap.maximum = WIN16_HEAP_MAXIMUM;
+    heap.limit = WIN16_HEAP_BLOCKS;
     Runtime r;
-    init_runtime(&r, &heap, heap_alloc, heap_release, 16384, 65535, 16 * 1024 * 1024);
+    init_runtime(&r, &heap, heap_alloc, heap_release, WIN16_GUEST_ALLOCATIONS, 65535,
+                 WIN16_GUEST_BYTES);
     r.wholeMemory = 1;
     State state;
+    /* The descriptor stores the 22 u16 State fields little-endian; State itself is in host order. */
     for (u32 i = 0; i < 44; i++)
     {
-        ((u8 *)&state)[i] = initial[i];
+        ((u8 *)&state)[i] = initial[i ^ STATE_LOW_BYTE];
     }
     int result = 0;
     ProgramImage program;
@@ -249,6 +265,7 @@ ABI NOINLINE int __win16_package_bootstrap(const u8 *data, u32 length, const u8 
         }
         s->permissions = permissions;
         s->backing->executable = !!(permissions & 4);
+        SEGMENTS_CHANGED();
     }
     ProgramBinding *table = r.alloc(r.storage, bindings * sizeof(*table));
     if (!table)

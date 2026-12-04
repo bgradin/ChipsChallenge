@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Win16 programs on the Nintendo 64: the shared Win16 runtime (src/Win16.Runtime/Native) with Win32 services
+       (kernel, profiles, WinMM and a single-task desktop) implemented on the N64.Runtime library, prebuilt by
+       Native/rebuild_payload.py into RuntimePayload.bin (embedded here) and RuntimePayload.g.cs (its addresses);
+       the MIPS back end for translated Win16 code; and the linker that makes a bootable ELF of a translated
+       program. Game-agnostic: game specifics arrive as a DesktopProfile. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <RootNamespace>ChipShift64.N64.Runtime</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="RuntimePayload.bin" LogicalName="ChipShift64.N64.Runtime.RuntimePayload.bin" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Translator.CodeGen/Translator.CodeGen.csproj" />
+    <ProjectReference Include="../Translator.Linker/Translator.Linker.csproj" />
+    <ProjectReference Include="../N64.CodeGen/N64.CodeGen.csproj" />
+    <ProjectReference Include="../N64.Rom/N64.Rom.csproj" />
+    <ProjectReference Include="../N64.Runtime/N64.Runtime.csproj" />
+  </ItemGroup>
+</Project>

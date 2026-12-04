@@ -31,6 +31,29 @@ static const ProgramBinding *program_lookup(ProgramImage *p, u32 address)
     {
         return 0;
     }
+#ifdef WIN16_PROGRAM_TABLE_FIXED
+    /* Recently found bindings, so a call or return usually costs one probe instead of a binary search
+     * whose every step is a cache miss. Valid only for the table it was filled from. */
+    static struct
+    {
+        u32 address;
+        const ProgramBinding *binding;
+    } found[1024];
+    static const ProgramBinding *foundTable;
+    if (foundTable != p->table)
+    {
+        for (u32 i = 0; i < 1024; i++)
+        {
+            found[i].binding = 0;
+        }
+        foundTable = p->table;
+    }
+    u32 slot = (address * 2654435761u) >> 22;
+    if (found[slot].binding && found[slot].address == address)
+    {
+        return found[slot].binding;
+    }
+#endif
     u32 low = 0, high = p->count;
     while (low < high)
     {
@@ -39,6 +62,10 @@ static const ProgramBinding *program_lookup(ProgramImage *p, u32 address)
         u32 candidate = program_address(binding->segment, binding->offset);
         if (candidate == address)
         {
+#ifdef WIN16_PROGRAM_TABLE_FIXED
+            found[slot].address = address;
+            found[slot].binding = binding;
+#endif
             return binding;
         }
         if (candidate < address)
@@ -250,6 +277,14 @@ static u16 program_execute(Runtime *r, State *s, u32 address, u16 farCall, int p
         r->error = 8;
         return 0;
     }
+#ifdef WIN16_PROGRAM_TABLE_FIXED
+    /* The platform's binding table never changes during the task, so it is checked the first time the
+     * program runs rather than on every entry (which costs a pass over every binding per callback). */
+    static const ProgramBinding *checkedTable;
+    static u32 checkedCount;
+    if (p->table != checkedTable || p->count != checkedCount)
+    {
+#endif
     u32 previous = 0;
     for (u32 n = 0; n < p->count; n++)
     {
@@ -263,6 +298,11 @@ static u16 program_execute(Runtime *r, State *s, u32 address, u16 farCall, int p
         }
         previous = key;
     }
+#ifdef WIN16_PROGRAM_TABLE_FIXED
+        checkedTable = p->table;
+        checkedCount = p->count;
+    }
+#endif
     const ProgramBinding *entry = program_resolve(r, address);
     if (!entry || entry->kind != 1 || (!farCall && (u16)(address >> 16) != s->cs))
     {

@@ -6,7 +6,16 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 #include "api_bindings.h"
-#define ABI __attribute__((ms_abi))
+/* Platform builds (e.g. N64.Runtime) may predefine WIN16_ABI; the Windows payload uses the Win64 ABI. */
+#ifndef WIN16_ABI
+#define WIN16_ABI __attribute__((ms_abi))
+#endif
+#define ABI WIN16_ABI
+/* Byte buffers that hold native Win32 structures, whose pointer slots are read as words. Platform builds
+ * without unaligned access (e.g. N64.Runtime) predefine it as an alignment attribute. */
+#ifndef WIN16_NATIVE_ALIGN
+#define WIN16_NATIVE_ALIGN
+#endif
 #define NOINLINE __attribute__((noinline))
 typedef struct __attribute__((packed))
 {

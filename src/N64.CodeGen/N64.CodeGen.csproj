@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- MIPS III (VR4300) code generation for Nintendo 64 programs: an assembler with labels and relocations
+       against a runtime's exports. Knows nothing about any particular source language or program. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <RootNamespace>N64.CodeGen</RootNamespace>
+  </PropertyGroup>
+</Project>

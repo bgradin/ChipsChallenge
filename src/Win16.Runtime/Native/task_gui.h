@@ -1,5 +1,11 @@
 /* Explicit API marshalling plans. This dispatches OS contracts, never guest opcodes. */
+/* Pointer-sized integer for Win32 handles, arguments and structure slots. Platforms with narrower pointers
+ * (the 32-bit N64 runtime) predefine WIN16_IPTR; structures keep their Win64 offsets either way. */
+#ifndef WIN16_IPTR
 typedef long long iptr;
+#else
+typedef WIN16_IPTR iptr;
+#endif
 #include "task_gui_plans.h"
 typedef iptr (*GuiCall)(void *, u16, u16, const iptr *, u16);
 typedef struct GuiHandle

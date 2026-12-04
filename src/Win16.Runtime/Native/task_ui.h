@@ -27,7 +27,8 @@ typedef struct TaskUi
     u32 depth;
     iptr windowProcedure, dialogProcedure, timerProcedure, aboutProcedure;
     u32 queuedNext, queuedCount;
-    u8 queuedGuest[32][18], queuedNative[32][48];
+    u8 queuedGuest[32][18];
+    u8 queuedNative[32][48] WIN16_NATIVE_ALIGN;
 } TaskUi;
 
 static const UiContract *ui_contract(u16 module, u16 ordinal)

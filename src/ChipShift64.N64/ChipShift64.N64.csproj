@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Chip's Challenge Nintendo 64 ROM target offered by the Windows and macOS translators. Only the
+       Chip's-specific parts live here (files, ROM title, menu and controls profile); Win16 programs on the
+       console come from ChipShift64.N64.Runtime, built on the reusable N64.* projects. Portable: no platform APIs. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <RootNamespace>ChipShift64.N64</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Translator.Delivery/Translator.Delivery.csproj" />
+    <ProjectReference Include="../N64.Rom/N64.Rom.csproj" />
+    <ProjectReference Include="../ChipShift64.N64.Runtime/ChipShift64.N64.Runtime.csproj" />
+  </ItemGroup>
+</Project>

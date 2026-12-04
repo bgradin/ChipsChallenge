@@ -20,7 +20,9 @@
     <ProjectReference Include="../../src/Translator.CodeGen/Translator.CodeGen.csproj" />
     <ProjectReference Include="../../src/Translator.Linker/Translator.Linker.csproj" />
     <ProjectReference Include="../../src/Win16.Desktop/Win16.Desktop.csproj" />
+    <ProjectReference Include="../../src/ChipShift64.N64/ChipShift64.N64.csproj" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../Translator.TestSupport/Translator.TestSupport.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../N64.TestSupport/N64.TestSupport.csproj" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../../src/Translator.Production/Translator.Production.csproj" ReferenceOutputAssembly="false" /></ItemGroup>
 </Project>
